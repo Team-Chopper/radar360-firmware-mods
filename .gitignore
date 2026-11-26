@@ -1,0 +1,18 @@
+# Firmware images and flash dumps: vendor firmware, Wi-Fi credentials, map API keys,
+# and (for --ha-dashboard builds) the Home Assistant token. Never commit these.
+*.bin
+*.elf
+*.bundle
+extracted/
+dumps/
+
+# Home Assistant long-lived token
+hakey.txt
+*.token
+
+# Python
+__pycache__/
+*.pyc
+
+# local build output
+out/
