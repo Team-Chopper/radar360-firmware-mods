@@ -12,12 +12,17 @@ Binary patches for the stock **V0.4.41** firmware of the GeekMagic **Radar 360**
 | `--ha-dashboard --ha-token-file=FILE [--ha-url=URL]` | Home Assistant **energy dashboard** on the 3rd page: model house with solar panels, battery (SOC gauge), grid pylon and home usage, glowing cables with flowing dots showing power direction and size. Without this flag the page shows a placeholder |
 | `--cycle-short` | adds **5 / 10 / 15 s** to *Auto-switch screens* (settings sanitizer, switch timer, web form + its validation) |
 | `--long-press-ms=N` | button hold time for switching pages (stock 1800 ms; `900` = half) |
+| `--wx-colors` | weather radar: **snow** in lavender → violet (RainViewer snow mask on), **hail-strength** cores (≥ 55 dBZ) in magenta; rain keeps its colours |
 | `--no-attribution` | removes the map credit texts from the radar page |
 | `--no-live` | removes the "Live" status pill on the radar page |
 | `--card-on-press` | big selected-aircraft card only after the first short press; nothing selected when returning to the radar page |
 | `--mil-heli-colors` | military aircraft blue (readsb `dbFlags`), helicopters lavender |
 | `--long-trails` | longer flight-path trail behind aircraft (point spacing `TRAIL_SPACING`, 32 px) |
 | `--long-heading-line` | longer speed line *in front of* aircraft (not used in the usual build) |
+
+Weather radar colours with `--wx-colors` (rendered from RainViewer's Universal Blue table through the same maths as the firmware):
+
+![Weather radar colours](docs/wx_colors_legend.png)
 
 ## Not in this repo (on purpose)
 
@@ -48,7 +53,7 @@ Keep the full dump as a backup. `esptool write_flash 0 radar_full_16MB.bin` rest
 ```sh
 python3 tools/build_ha_page.py \
   --no-attribution --no-live --card-on-press --mil-heli-colors --long-trails \
-  --cycle-short --long-press-ms=900 \
+  --cycle-short --long-press-ms=900 --wx-colors \
   --ha-dashboard --ha-token-file=hakey.txt --ha-url=http://<home-assistant>:8123/api/template \
   stock-0.4.41.bin radar21en-V0.4.41-allmods-ota.bin
 ```

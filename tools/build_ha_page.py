@@ -19,6 +19,8 @@ Radar-page options: --no-live, --card-on-press, --mil-heli-colors, --long-trails
   instead of the placeholder text; the long-lived token is embedded in the image (don't share such builds).
 --cycle-short: adds 5 / 10 / 15 s to "Auto-switch screens" (settings sanitizer, 33 ms timer, web form).
 --long-press-ms=N: button hold time for the page switch (stock 1800; 900 = half).
+--wx-colors: weather radar shows snow (RainViewer snow mask) in lavender/violet and hail-strength cores
+  (>= 55 dBZ) in magenta; rain keeps the Universal Blue colours.
 Usage: python3 build_ha_page.py [options] in_app.bin out_app.bin
 """
 import sys, struct, hashlib
@@ -29,12 +31,13 @@ ARGS = [a for a in sys.argv[1:] if not a.startswith('--')]
 OPTS = dict(a[2:].split('=', 1) for a in sys.argv[1:] if a.startswith('--') and '=' in a)
 FLAGS = {a for a in sys.argv[1:] if a.startswith('--') and '=' not in a}
 KNOWN = {'--no-attribution', '--no-live', '--card-on-press', '--mil-heli-colors', '--long-trails', '--long-heading-line',
-         '--ha-dashboard', '--cycle-short'}
+         '--ha-dashboard', '--cycle-short', '--wx-colors'}
 assert FLAGS <= KNOWN, f'unknown option(s): {FLAGS - KNOWN}'
 assert set(OPTS) <= {'ha-token-file', 'ha-url', 'long-press-ms'}, f'unknown option(s): {set(OPTS)}'
 LONG_PRESS_MS = int(OPTS.get('long-press-ms', 1800))   # stock: long press after the button is held > 1799 ms
 HA_DASH = '--ha-dashboard' in FLAGS            # energy dashboard on the HA page (needs --ha-token-file)
 CYCLE_SHORT = '--cycle-short' in FLAGS          # auto-switch 5 / 10 / 15 s
+WX_COLORS = '--wx-colors' in FLAGS              # weather radar: snow / hail-strength recolouring
 HA_URL = OPTS.get('ha-url', 'http://192.168.178.61:8123/api/template')
 NO_ATTRIBUTION = '--no-attribution' in FLAGS
 NO_LIVE = '--no-live' in FLAGS              # hide the "Live / Cache / Offline" pill on the radar page
@@ -126,6 +129,8 @@ if LONG_HEADING:
 if MIL_HELI:
     lit('F_COPYFIELD', 0x420032cc); lit('F_GETITEM', 0x4201be50); lit('R_COPY', 0x42015083)
     lit('W_DBF0', struct.unpack('<I', b'dbFl')[0]); lit('W_DBF1', struct.unpack('<I', b'ags\0')[0])
+if WX_COLORS:
+    lit('R_WXRET', 0x42008583)                   # radar tile resampler: loop branch after the pixel store
 if HA_DASH:
     import ha_dash
     _tok = open(OPTS['ha-token-file'], 'rb').read().decode('ascii').strip()
@@ -327,6 +332,25 @@ else:
 P += [('l32r', 'a5', 'L_STATE'), ('s32i', 'a6', 'a5', 8), ('movi', 'a8', 0), ('s32i', 'a8', 'a5', 4),
       ('l32r', 'a8', 'L_MAGIC'), ('s32i', 'a8', 'a5', 0),
       ('label', 'ch_ret'), ('retw',), ('align', 4)]
+if WX_COLORS:
+    # d_wx (inline detour @0x4200856d in the RainViewer tile resampler, network task 0x420078fc):
+    # a10=R a11=G a14=B a13=A of the decoded Universal Blue pixel; a7 = dest (ARGB8888); a8/a9 dead.
+    #  snow palette (B=255, R<G)  -> lavender..violet by intensity t = 255-G
+    #  rain >= 55 dBZ (R=B=255)   -> magenta (G/4)
+    P += [('label', 'd_wx'), ('movi', 'a8', 255), ('bne', 'a14', 'a8', 'wx_pack'),
+          ('bgeu', 'a10', 'a11', 'wx_hail'),
+          ('sub', 'a9', 'a8', 'a11'),                       # t
+          ('srli', 'a10', 'a9', 1), ('movi', 'a8', 235), ('sub', 'a8', 'a8', 'a10'),      # R' = 235 - t/2
+          ('srli', 'a14', 'a9', 2), ('movi', 'a11', 220), ('sub', 'a11', 'a11', 'a10'),
+          ('sub', 'a11', 'a11', 'a14'),                     # G' = 220 - 3t/4
+          ('movi', 'a10', 255), ('sub', 'a14', 'a10', 'a14'),                            # B' = 255 - t/4
+          ('mov', 'a10', 'a8'), ('j', 'wx_pack'),
+          ('label', 'wx_hail'), ('bne', 'a10', 'a8', 'wx_pack'), ('srli', 'a11', 'a11', 2),
+          ('label', 'wx_pack'),                             # displaced stock packing + store
+          ('slli', 'a8', 'a10', 16), ('or', 'a8', 'a8', 'a14'), ('slli', 'a10', 'a13', 24),
+          ('or', 'a8', 'a8', 'a10'), ('slli', 'a10', 'a11', 8), ('or', 'a8', 'a8', 'a10'),
+          ('s32i.n', 'a8', 'a7', 0), ('addi', 'a7', 'a7', 4),
+          ('l32r', 'a9', 'R_WXRET'), ('jx', 'a9'), ('align', 4)]
 if HA_DASH:
     P += DASH['code']
 P.append(('align', 16))
@@ -348,6 +372,7 @@ if CARD_ON_PRESS: extra += [('t_press', 'press_hook'), ('t_sel', 'd_sel'), ('t_p
 if CARD_ON_PRESS or MIL_HELI: extra += [('t_color', 'd_color')]
 if LONG_HEADING: extra += [('t_trail', 'd_trail')]
 if TRAIL_DETOUR: extra += [('t_space', 'd_space')]
+if WX_COLORS: extra += [('t_wx', 'd_wx')]
 LIT2 = TR + 0x24
 tprog += [('word', sym[target]) for _, target in extra]
 for k, (name, _) in enumerate(extra):
@@ -414,6 +439,10 @@ if NO_ATTRIBUTION:
     for la, old in ATTRIBUTION_LITERALS.items():
         patch(la, struct.pack('<I', EMPTY), struct.pack('<I', old))
 
+# ---- optional: weather radar snow / hail colours ----
+if WX_COLORS:
+    patch(0x4200856d, encode(('j', tsym['t_wx']), 0x4200856d, {}), bytes.fromhex('008a11'))   # pixel pack -> d_wx
+
 # ---- optional: auto-switch 5 / 10 / 15 s ----
 def patch_any(va, new, old):
     seg = next(sg for sg in segs if sg[0] <= va < sg[0] + len(sg[1]))
@@ -424,6 +453,10 @@ def patch_any(va, new, old):
 if LONG_PRESS_MS != 1800:   # button task 0x42002750: 'movi a9, 1799; bgeu a9, held, no_long'
     assert 700 <= LONG_PRESS_MS <= 3000      # must stay above the 600 ms short-press window
     patch(0x420027ce, encode(('movi', 'a9', LONG_PRESS_MS - 1), 0x420027ce, {}), bytes.fromhex('92a707'))
+if WX_COLORS:   # RainViewer tile options {smooth}_{snow}: 1_0 -> 1_1 (snow in its own palette)
+    U = b'/256/%d/%.6f/%.6f/2/1_0.png'
+    at = bytes(segs[0][1]).find(U); assert at > 0 and bytes(segs[0][1]).find(U, at + 1) < 0
+    patch_any(segs[0][0] + at + len(U) - 5, b'1', b'0')
 if CYCLE_SHORT:
     # settings sanitizer: 'addi a11, a9, -30; moveqz a8, a10, a11' -> accept 1..31 s (30 included)
     patch(0x42005585, encode(('bltui', 'a9', 32, 0x420055ad), 0x42005585, {}) + NOP, bytes.fromhex('b2c9e2b08a83'))
@@ -469,7 +502,7 @@ if LONG_PRESS_MS != 1800: print('long press:', LONG_PRESS_MS, 'ms')
 if HA_DASH: print('ha dashboard:', {k: v for k, v in DASH['meta'].items() if k != 'url'}, 'url', HA_URL)
 print(' '.join(sorted(FLAGS)) + (' ' if FLAGS else '') + f'cave 0x{CAVE:x}..0x{CAVE+len(cave):x} ({len(cave)} bytes); image {len(d)} -> {len(out)} bytes')
 for k in ['apply', 'poke', 'cycle_next', 'new_toggle', 'create_hook', 'create_ha',
-          'squawk_hook', 'd_copy', 'press_hook', 'd_sel', 'fl_reset', 'd_prev', 'd_color', 'd_trail', 'd_space',
+          'squawk_hook', 'd_copy', 'press_hook', 'd_sel', 'fl_reset', 'd_prev', 'd_color', 'd_trail', 'd_space', 'd_wx',
           'ha_init', 'mk_rect', 'mk_line', 'mk_label', 'ha_build_ui', 'fmt_power', 'ha_status', 'ha_cable_vis',
           'ha_apply', 'ha_animate', 'ha_tick', 'parse5', 'ha_fetch', 'ha_task', 'ha_start_task']:
     if k in sym: print(f'  {k:12s} 0x{sym[k]:x}')

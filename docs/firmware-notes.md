@@ -57,6 +57,7 @@ Segments: DROM 0x3c120020, DRAM 0x3fc9cb00, IRAM 0x40374000, **IROM 0x42000020 (
   - web POST handler 0x4200f590 @0x4200f67a ("Invalid auto-switch interval")
 
   Interval = s·1000 ms; button use pauses switching for ≥ 120 s.
+- **Weather radar overlay** (network task 0x420078fc): the RainViewer tile URL is `https://tilecache.rainviewer.com%s/256/%d/%.6f/%.6f/2/1_0.png` (DROM 0x3c120b70; colour scheme 2 = Universal Blue, the only scheme RainViewer still serves; options `{smooth}_{snow}`). The PNG is decoded (0x4202cca0), then resampled by nearest neighbour to a 360×360 ARGB8888 buffer (0x7e900 B). The pixel loop is 0x42008510–0x42008583: R/G/B/A are loaded at 0x42008561, packed and stored at 0x4200856d–0x42008581. RainViewer's colours are shown 1:1. The base map tile is decoded and tinted separately in 0x420089dc (512 px → 360×360 RGB565, dark/light theme).
 - Web form HTML lives in DROM (auto-switch `<select>` @0x3c134ead). The JS treats settings generically (`ids=[…]`); validation happens in the C POST handler.
 - Helpers: make_label 0x42010370 `(parent, text, x, y, w, color_hex, font[stack])` (long mode CLIP); flight label helper 0x420115c0; pill helper 0x420119c8 `(parent, x, y, w, h, bg, border[stack])`.
 - **LVGL**:
@@ -142,6 +143,10 @@ Segments: DROM 0x3c120020, DRAM 0x3fc9cb00, IRAM 0x40374000, **IROM 0x42000020 (
 - **`--long-heading-line`**: d_trail detour @0x42015d27 scales the speed line in front.
 - **`--cycle-short`**: all three interval checks → `bltui …, 32`; same-length rewrite of the `<select>` and help text in DROM.
 - **`--long-press-ms=N`**: `movi a9, N-1` @0x420027ce (must stay above the 600 ms short-press window).
+- **`--wx-colors`**: tile options `1_0` → `1_1` (RainViewer snow mask). The d_wx detour @0x4200856d (`j` → trampoline) recolours each decoded pixel, then performs the displaced packing/store and jumps back to 0x42008583:
+  - Universal Blue snow pixels (B = 255, R < G) → lavender..violet by t = 255 − G: R = 235 − t/2, G = 220 − 3t/4, B = 255 − t/4.
+  - Rain ≥ 55 dBZ (R = B = 255: pink, white) → magenta (G/4).
+  - Rain keeps its colours. a8/a9 are dead at the site.
 - **`--ha-dashboard`**:
   - **Boot**: ha_init copies a ~1.8 KB blob (strings, HTTP request, line points, cable/dot tables) from IROM literals to RTC 0x50000100. ha_build_ui then creates ≈67 LVGL objects (mk_rect / mk_line / mk_label, 64-byte frames). The weather container is hidden while the dashboard is shown, so snapshots stay cheap.
   - **UI timer**: ha_tick (LVGL timer, 100 ms) does nothing unless the page is active. It applies new data (DATA.seq), animates the dots and pokes the mirror (≤ 10 fps).
